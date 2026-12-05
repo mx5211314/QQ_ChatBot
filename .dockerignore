@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!*.mjs
+!monitor.html
+!package.json
+!package-lock.json

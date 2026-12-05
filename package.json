@@ -1,0 +1,26 @@
+{
+  "name": "qq-ai-chatbot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "通过 QQ 官方机器人进行 AI 单聊",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node start.mjs",
+    "bind": "node bind.mjs",
+    "check": "node start.mjs --check",
+    "test": "node --test test/*.test.mjs"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/win32-x64": "4.1.0",
+    "@tencent-connect/qqbot-connector": "1.2.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "cheerio": "1.1.2",
+    "playwright-core": "1.58.2",
+    "sharp": "0.35.6"
+  }
+}

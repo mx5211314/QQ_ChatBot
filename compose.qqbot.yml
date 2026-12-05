@@ -1,0 +1,41 @@
+name: qq-ai-chatbot
+services:
+  qqbot:
+    image: qq-ai-chatbot:20261205
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      AI_BACKEND: codex
+      AI_API_STYLE: responses
+      CODEX_BIN: /usr/local/bin/codex
+      BROWSER_BIN: /usr/bin/chromium
+      FFMPEG_BIN: /usr/bin/ffmpeg
+      PYTHON_BIN: /opt/video-python/bin/python
+      MONITOR_PORT: '0'
+    # 独立数据卷和默认网络，不发布主机端口，也不连接网站网络。
+    volumes:
+      - qqbot-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=96m
+    # 新版按需启动浏览器，384 MB 已不适用；部署前重新检查网站峰值余量。
+    mem_limit: 640m
+    memswap_limit: 640m
+    cpus: 0.50
+    pids_limit: 192
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '2'
+volumes:
+  qqbot-data:
