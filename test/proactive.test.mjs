@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir,mkdtemp,rm,readFile } from 'node:fs/promises';
+import { mkdir,mkdtemp,rm,readFile,writeFile } from 'node:fs/promises';
 import { resolve,join,relative } from 'node:path';
 import { loadConfig } from '../config.mjs';
 import { History } from '../history.mjs';
@@ -32,7 +32,7 @@ test('主动聊天只自动绑定预定会话，支持开启/暂停/继续/状�
   const f=await fixture(t),p=f.proactive;
   assert.equal(p.noteIncoming('bob','你好'),false);assert.equal(p.state.ownerId,null);
   assert.equal(p.noteIncoming('alice','你好'),true);assert.equal(p.state.ownerId,'alice');
-  assert.equal(p.state.nextDueAt,f.getTime()+2*HOUR);
+  assert.equal(p.state.nextDueAt,f.getTime()+0.5*HOUR);
   assert.equal(proactiveCommand('/主动聊天 状态'),'状态');
   assert.match(await p.command('bob','/主动聊天 开启'),/已授权/);
   assert.match(await p.command('alice','/主动聊天 暂停'),/安静/);
@@ -49,23 +49,27 @@ test('默认不自动绑定陌生账号，显式开启仍服从 QQ 用户白名�
   await p.command('alice','主动聊天 开启');assert.equal(p.state.enabled,true);
 });
 
-test('定时消息使用真实对话、不启用工具，发送成功后进入同一段历史且两次未回复即停止',async t=>{
+test('定时消息使用真实对话、不启用工具，未回复会逐步放慢并在用户回复后恢复',async t=>{
   const f=await fixture(t),p=f.proactive;p.noteIncoming('alice','你好');
   f.setTime(p.state.nextDueAt);assert.equal(await p.tick(),true);
   assert.equal(f.sent.length,1);assert.equal(f.calls[0].opts.allowTools,false);
   assert.match(f.calls[0].opts.systemContext,/主动问候/);
   assert.match(f.calls[0].messages[0].content,/登录/);
   assert.equal((await f.history.get('alice')).at(-1).content,f.sent[0][1]);
+  assert.equal(p.state.nextDueAt-f.getTime(),HOUR);
   f.setTime(p.state.nextDueAt);assert.equal(await p.tick(),true);assert.equal(p.state.unanswered,2);
-  f.setTime(f.getTime()+DAY);assert.equal(await p.tick(),false);assert.equal(f.sent.length,2);
+  assert.ok(p.state.nextDueAt-f.getTime()>=4*HOUR);
+  f.setTime(p.state.nextDueAt);assert.equal(await p.tick(),true);assert.equal(f.sent.length,3);
+  assert.ok(p.state.nextDueAt-f.getTime()>=DAY);
   p.noteIncoming('alice','解决了');assert.equal(p.state.unanswered,0);assert.ok(p.state.nextDueAt);
+  assert.equal(p.state.nextDueAt-f.getTime(),0.5*HOUR);
 });
 
 test('安静时段、每日上限、掉线时不生成和不发送，按上海日期跨日恢复',async t=>{
   const f=await fixture(t,{PROACTIVE_DAILY_LIMIT:'1'}),p=f.proactive;p.noteIncoming('alice');
-  f.setTime(Date.parse('2026-12-05T23:00:00+08:00'));assert.equal(await p.tick(),false);
+  f.setTime(Date.parse('2026-12-05T19:00:00+08:00'));assert.equal(await p.tick(),false);
   f.setTime(Date.parse('2026-12-06T08:59:00+08:00'));assert.equal(await p.tick(),false);
-  f.setTime(Date.parse('2026-12-06T09:00:00+08:00'));p.canRun=()=>false;assert.equal(await p.tick(),false);
+  f.setTime(p.state.nextDueAt);p.canRun=()=>false;assert.equal(await p.tick(),false);
   p.canRun=()=>true;assert.equal(await p.tick(),true);
   f.setTime(Date.parse('2026-12-06T14:00:00+08:00'));assert.equal(await p.tick(),false);
   f.setTime(Date.parse('2026-12-07T09:00:00+08:00'));assert.equal(await p.tick(),true);
@@ -96,7 +100,7 @@ test('拒收和无权限停止发送，不因重启重试；未知发送结果�
   const reloaded=await new ProactiveChat({...p}).initialize();f.setTime(f.getTime()+DAY);
   assert.equal(await reloaded.tick(),false);assert.equal(reloaded.state.blocked,true);
   await p.command('alice','主动聊天 继续');p.state.pendingDelivery={sequence:999,at:f.getTime()};p.state.unanswered=2;p.state.nextDueAt=null;await p.persist();
-  const pending=await new ProactiveChat({...p}).initialize();assert.equal(pending.state.pendingDelivery,null);assert.equal(await pending.tick(),false);
+  const pending=await new ProactiveChat({...p}).initialize();assert.equal(pending.state.pendingDelivery,null);assert.ok(pending.state.nextDueAt>f.getTime());assert.equal(await pending.tick(),false);
 });
 
 test('用户在主动生成期间发消息或暂停会取消草稿，连续 tick 不重复生成',async t=>{
@@ -181,4 +185,45 @@ test('QQ HTTP 200 但没有成功消息ID时不得认为发送成功，也不得
   const api=new QqApi(f.config,async url=>url.endsWith('getAppAccessToken')?Response.json({access_token:'test',expires_in:7200}):Response.json(response));
   await assert.rejects(api.sendProactiveText('alice','你好',1),error=>error.code==='40034105'&&!error.message.includes('private-provider-text'));
   response={};await assert.rejects(api.sendProactiveText('alice','你好',2),error=>error.code==='missing_message_id');
+});
+
+test('19:00 准时停止主动发送，晚间到期任务延后且普通聊天仍然回复',async t=>{
+  const f=await fixture(t),p=f.proactive;p.noteIncoming('alice');
+  assert.equal(p.quiet(Date.parse('2026-12-05T18:59:59+08:00')),false);
+  assert.equal(p.quiet(Date.parse('2026-12-05T19:00:00+08:00')),true);
+  assert.equal(p.quiet(Date.parse('2026-12-06T08:59:59+08:00')),true);
+  assert.equal(p.quiet(Date.parse('2026-12-06T09:00:00+08:00')),false);
+  f.setTime(Date.parse('2026-12-05T19:00:00+08:00'));assert.equal(await p.tick(),false);
+  assert.equal(f.calls.length,0);assert.equal(f.sent.length,0);
+  assert.equal(p.state.nextDueAt,Date.parse('2026-12-06T09:15:00+08:00'));
+  const replies=[];const bot=new ChatBot({config:f.config,history:f.history,ai:f.ai,qq:{sendText:async(...args)=>replies.push(args)},log:()=>{}});bot.proactive=p;
+  await bot.handle({t:'C2C_MESSAGE_CREATE',d:{id:'evening-user',author:{user_openid:'alice'},content:'我想聊两句'}});
+  assert.equal(replies.length,1);assert.equal(f.sent.length,0);assert.equal(p.quiet(p.state.nextDueAt),false);
+});
+
+test('18:59 开始生成但到 19:00 才完成时丢弃主动草稿',async t=>{
+  const f=await fixture(t),p=f.proactive;p.noteIncoming('alice');
+  f.setTime(Date.parse('2026-12-05T18:59:59+08:00'));
+  f.ai.reply=async()=>{f.setTime(Date.parse('2026-12-05T19:00:00+08:00'));return '这条不该在晚上发';};
+  assert.equal(await p.tick(),false);assert.equal(f.sent.length,0);assert.equal(p.state.dailyCount,0);
+});
+
+test('默认不限制每日三次、随机间隔可变化，明确配置的每日上限继续生效',async t=>{
+  const f=await fixture(t),p=f.proactive;p.noteIncoming('alice');
+  p.state.day=p.day(f.getTime());p.state.dailyCount=3;
+  assert.equal(p.status().dailyLimit,0);assert.equal(p.status().quietHours,'19:00-09:00');
+  const base=f.getTime();p.random=()=>0;assert.equal(p.schedule(base)-base,30*60000);
+  p.random=()=>1;assert.equal(p.schedule(base)-base,120*60000);
+  f.setTime(p.state.nextDueAt);assert.equal(await p.tick(),true);assert.equal(p.state.dailyCount,4);
+  assert.match(await p.command('alice','主动聊天 状态'),/不固定每日次数/);
+});
+
+test('旧版安排升级保留绑定与暂停，连续未回复的放慢状态在重启后保留',async t=>{
+  const f=await fixture(t),p=f.proactive;p.noteIncoming('alice');await p.writes;
+  const saved={...p.state};delete saved.schedulePolicy;saved.unanswered=2;saved.nextDueAt=null;
+  await writeFile(p.file,JSON.stringify(saved));
+  const migrated=await new ProactiveChat({...p}).initialize();assert.equal(migrated.state.ownerId,'alice');assert.equal(migrated.state.enabled,true);assert.ok(migrated.state.nextDueAt>f.getTime());assert.equal(migrated.quiet(migrated.state.nextDueAt),false);
+  saved.enabled=false;await writeFile(p.file,JSON.stringify(saved));
+  const paused=await new ProactiveChat({...p}).initialize();assert.equal(paused.state.enabled,false);assert.equal(paused.state.nextDueAt,null);
+  migrated.state.unanswered=3;await migrated.persist();const reloaded=await new ProactiveChat({...p}).initialize();assert.equal(reloaded.state.unanswered,3);
 });

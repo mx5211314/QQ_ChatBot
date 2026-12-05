@@ -20,9 +20,9 @@ async function proactiveTick(){
     const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)return;
     const p=(await response.json()).proactive;if(!p)return;
     const mode=p.mode==='active'?'主动发送已验证':p.mode==='wakeup'?'使用 QQ 互动召回额度':'发送权限待实际验证';
-    document.getElementById('proactive-state').textContent=p.blocked?'QQ 权限、额度或好友关系受限，已停止尝试':!p.bound?(p.autoBind?'等待指定 QQ 用户发消息以完成绑定':'尚未开启；在 QQ 发送 /主动聊天 开启 可启用'):!p.enabled?'已暂停':p.unanswered>=2?'连续两次没收到回复，先不打扰':'已开启 · '+mode;
+    document.getElementById('proactive-state').textContent=p.blocked?'QQ 权限、额度或好友关系受限，已停止尝试':!p.bound?(p.autoBind?'等待指定 QQ 用户发消息以完成绑定':'尚未开启；在 QQ 发送 /主动聊天 开启 可启用'):!p.enabled?'已暂停':p.unanswered>=2?'已开启 · 最近未回复，联系间隔已放慢':'已开启 · '+mode;
     const planned=p.nextDueAt?new Intl.DateTimeFormat('zh-CN',{timeZone:p.timeZone,dateStyle:'short',timeStyle:'short'}).format(new Date(p.nextDueAt)):'未安排';
-    document.getElementById('proactive-schedule').textContent='通常闲置 '+p.minMinutes+'–'+p.maxMinutes+' 分钟后择机联系，每天最多 '+p.dailyLimit+' 次；安静时段 '+p.quietHours+'（'+p.timeZone+'）。今日已用 '+p.dailyCount+' 次发送尝试；下次最早 '+planned+'，夜间会延后。'+(p.lastError?' 最近错误：'+p.lastError.kind+' / '+(p.lastError.code||p.lastError.status||'unknown'):'');
+    document.getElementById('proactive-schedule').textContent='通常闲置 '+p.minMinutes+'–'+p.maxMinutes+' 分钟后自然接话；'+(p.dailyLimit>0?'每天最多 '+p.dailyLimit+' 次尝试':'不固定每日次数，未回复时逐渐拉长间隔')+'；安静时段 '+p.quietHours+'（'+p.timeZone+'）。今日已用 '+p.dailyCount+' 次发送尝试；下次最早 '+planned+'，内容不合适时会跳过。'+(p.lastError?' 最近错误：'+p.lastError.kind+' / '+(p.lastError.code||p.lastError.status||'unknown'):'');
   }catch{}
 }
 proactiveTick();setInterval(proactiveTick,5000);

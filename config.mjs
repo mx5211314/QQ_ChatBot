@@ -53,8 +53,8 @@ export async function loadConfig(root = projectDir, environment = process.env) {
   const backend = get('AI_BACKEND') || 'api';
   if (!['api', 'codex'].includes(backend)) throw new Error('AI_BACKEND 只能填写 api 或 codex。');
   if (backend === 'codex' && style !== 'responses') throw new Error('Codex 客户端模式需要 AI_API_STYLE=responses。');
-  const proactiveMinMinutes=positiveInteger(values.PROACTIVE_MIN_MINUTES,120,'PROACTIVE_MIN_MINUTES',30,1440);
-  const proactiveMaxMinutes=positiveInteger(values.PROACTIVE_MAX_MINUTES,300,'PROACTIVE_MAX_MINUTES',30,2880);
+  const proactiveMinMinutes=positiveInteger(values.PROACTIVE_MIN_MINUTES,30,'PROACTIVE_MIN_MINUTES',15,1440);
+  const proactiveMaxMinutes=positiveInteger(values.PROACTIVE_MAX_MINUTES,120,'PROACTIVE_MAX_MINUTES',15,2880);
   if(proactiveMaxMinutes<proactiveMinMinutes)throw new Error('PROACTIVE_MAX_MINUTES 不能小于 PROACTIVE_MIN_MINUTES。');
   const proactiveOwnerHash=get('PROACTIVE_OWNER_HASH');
   if(proactiveOwnerHash&&!/^[a-f0-9]{64}$/.test(proactiveOwnerHash))throw new Error('PROACTIVE_OWNER_HASH 格式无效。');
@@ -69,7 +69,7 @@ export async function loadConfig(root = projectDir, environment = process.env) {
     streamReplies: values.STREAM_REPLIES === '1',
     proactiveEnabled:values.PROACTIVE_ENABLED==='1',proactiveOwnerHash,proactiveTimezone,
     proactiveMinMinutes,proactiveMaxMinutes,
-    proactiveDailyLimit:positiveInteger(values.PROACTIVE_DAILY_LIMIT,3,'PROACTIVE_DAILY_LIMIT',1,5),
+    proactiveDailyLimit:positiveInteger(values.PROACTIVE_DAILY_LIMIT,0,'PROACTIVE_DAILY_LIMIT',0,100),
     browserBin: get('BROWSER_BIN'), pythonBin: get('PYTHON_BIN') || 'python', ffmpegBin: get('FFMPEG_BIN'),
     videoMaxBytes: positiveInteger(values.VIDEO_MAX_MB,24,'VIDEO_MAX_MB',1,60)*1024*1024,
     aiBase: apiBase(get('AI_BASE_URL', 'OPENAI_BASE_URL') || 'https://api.openai.com/v1', 'AI_BASE_URL'),

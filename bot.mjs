@@ -86,7 +86,7 @@ export class ChatBot {
     if (['/status', '状态'].includes(command)) {
       const timing = this.stats.lastReply;
       const p=this.proactive?.status();
-      const proactiveStatus=p?'\n主动联系：'+(p.blocked?'QQ 权限或额度受限':!p.bound?(p.autoBind?'待指定账号首次发消息后绑定':'尚未开启，发送 /主动聊天 开启 可启用'):!p.enabled?'已暂停':p.unanswered>=2?'两次未回复，暂不打扰':p.mode==='wakeup'?'已开启，使用平台互动召回':p.mode==='active'?'已开启，主动发送已验证':'已开启，待实际验证发送权限'):'';
+      const proactiveStatus=p?'\n主动联系：'+(p.blocked?'QQ 权限或额度受限':!p.bound?(p.autoBind?'待指定账号首次发消息后绑定':'尚未开启，发送 /主动聊天 开启 可启用'):!p.enabled?'已暂停':p.unanswered>=2?'已开启，未回复时逐渐放慢':p.mode==='wakeup'?'已开启，使用平台互动召回':p.mode==='active'?'已开启，主动发送已验证':'已开启，待实际验证发送权限')+'；19:00 到次日 09:00 不主动打扰':'';
       const resource = proactiveStatus+'\n服务内存：约 ' + Math.round(process.memoryUsage().rss / 1048576) + ' MB（不含 Codex 子进程）' + (timing ? '\n上次回复：' + (timing.totalMs / 1000).toFixed(1) + ' 秒，其中模型调用 ' + (timing.modelMs / 1000).toFixed(1) + ' 秒' : '');
       await this.send(userId, message.id, 'QQ 单聊连接正常。\n模型：' + this.config.aiModel + '\n调用方式：' + (this.config.aiBackend === 'codex' ? '本机 Codex 客户端' : '模型 API') + '\n能力：'+(this.config.toolsEnabled?'联网搜索、网页、图片、表情包、公开视频抽样':'文字聊天')+'\n记忆：最近 ' + this.config.historyTurns + ' 轮' + (this.config.saveHistory ? '，保存在本机' : '，仅当前运行期间') + '\n' + (this.lastModelStatus || '模型状态：本次启动后尚未调用。') + resource);
       return;
