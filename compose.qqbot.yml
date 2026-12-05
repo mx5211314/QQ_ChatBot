@@ -2,9 +2,15 @@ name: qq-ai-chatbot
 services:
   qqbot:
     image: qq-ai-chatbot:20261205
+    pull_policy: never
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${QQBOT_NODE_IMAGE:-mirror.ccs.tencentyun.com/library/node:24-bookworm-slim}
+        APT_MIRROR: ${QQBOT_APT_MIRROR:-mirrors.tuna.tsinghua.edu.cn}
+        NPM_REGISTRY: ${QQBOT_NPM_REGISTRY:-https://registry.npmmirror.com}
+        PIP_INDEX_URL: ${QQBOT_PIP_INDEX_URL:-https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple}
     init: true
     restart: unless-stopped
     env_file:
