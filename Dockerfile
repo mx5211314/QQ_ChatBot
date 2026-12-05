@@ -1,4 +1,5 @@
-FROM node:24-bookworm-slim
+ARG NODE_IMAGE=node:24-bookworm-slim
+FROM ${NODE_IMAGE}
 
 ARG CODEX_VERSION=0.174.0-alpha.17
 RUN apt-get update && apt-get install -y --no-install-recommends chromium ffmpeg python3 python3-pip python3-venv fonts-noto-cjk ca-certificates \
