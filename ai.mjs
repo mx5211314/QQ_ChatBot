@@ -2,12 +2,14 @@ import { requestJson } from './http.mjs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { conversationContext } from './persona.mjs';
 
 export class AiClient {
   constructor(config, fetchImpl = fetch, toolkit=null) { this.config = config; this.fetch = fetchImpl; this.toolkit=toolkit; }
 
   async reply(messages,options={}) {
     const config = this.config;
+    const systemContext = options.systemContext || conversationContext(messages);
     const responses = config.aiStyle === 'responses';
     let session,client,tools=[];const input=messages.map(m=>({...m}));const started=Date.now();
     try{
@@ -22,8 +24,8 @@ export class AiClient {
     }
     for(let round=0;round<8;round++){
     const body = responses
-      ? { model: config.aiModel, instructions: config.systemPrompt+'\n'+(options.systemContext||''), input, store: false }
-      : { model: config.aiModel, messages: [{ role: 'system', content: config.systemPrompt+'\n'+(options.systemContext||'') }, ...input] };
+      ? { model: config.aiModel, instructions: config.systemPrompt+'\n'+systemContext, input, store: false }
+      : { model: config.aiModel, messages: [{ role: 'system', content: config.systemPrompt+'\n'+systemContext }, ...input] };
     if(tools.length)body.tools=tools;
     const remaining=Math.min(config.aiTimeout,options.timeoutMs||config.aiTimeout)-(Date.now()-started);if(remaining<=0)throw new Error('模型调用超时。');
     const data = await requestJson(this.fetch, '模型 API',
