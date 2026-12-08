@@ -1,0 +1,4 @@
+# Keep Linux deployment tools byte-for-byte stable across Windows checkouts.
+*.sh text eol=lf
+*.sha256 text eol=lf
+*.py text eol=lf
