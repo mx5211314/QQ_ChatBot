@@ -22,11 +22,21 @@ export async function validatePublicUrl(value, resolver = lookup) {
   return {url,addresses};
 }
 
-export async function publicFetch(value, {maxBytes=2*1024*1024, timeout=15000, headers={}, method='GET', body, redirects=4}={}) {
+export function staticSearchRedirect(html,url){
+  const source=new URL(url);
+  if(!/(^|\.)sogou\.com$/i.test(source.hostname)||source.pathname!=='/link'||html.length>8192)return null;
+  // 搜索跳转页只有一个静态目标，提取 URL 后仍由 publicFetch 重新验证；不执行 JavaScript。
+  const target=html.match(/(?:window\.)?location\.replace\(\s*["'](https?:\/\/[^"'<>\s]+)["']\s*\)/i)?.[1];
+  return target||null;
+}
+
+export async function publicFetch(value, {maxBytes=2*1024*1024, timeout=15000, headers={}, method='GET', body, redirects=4,signal}={}) {
+  signal?.throwIfAborted();
   const {url,addresses} = await validatePublicUrl(value);
+  signal?.throwIfAborted();
   const result = await new Promise((resolve,reject)=>{
     const request = (url.protocol==='https:'?https:http).request(url, {
-      method, signal:AbortSignal.timeout(timeout), headers:{'User-Agent':'Mozilla/5.0 QQPersonalAssistant/2.0','Accept-Language':'zh-CN,zh;q=0.9,en;q=0.6',...headers},
+      method, signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout), headers:{'User-Agent':'Mozilla/5.0 QQPersonalAssistant/2.0','Accept-Language':'zh-CN,zh;q=0.9,en;q=0.6',...headers},
       lookup:(_hostname,options,callback)=>options.all?callback(null,addresses):callback(null,addresses[0].address,addresses[0].family),
     }, response=>{
       const chunks=[]; let size=0;
@@ -40,8 +50,12 @@ export async function publicFetch(value, {maxBytes=2*1024*1024, timeout=15000, h
     if(redirects<=0)throw new Error('网页重定向次数过多。');
     const target=new URL(result.headers.location,url);const nextHeaders={...headers};
     if(target.origin!==url.origin)for(const name of Object.keys(nextHeaders))if(['authorization','cookie','proxy-authorization'].includes(name.toLowerCase()))delete nextHeaders[name];
-    return publicFetch(target.href,{maxBytes,timeout,headers:nextHeaders,method:result.status===303?'GET':method,body:result.status===303?undefined:body,redirects:redirects-1});
+    return publicFetch(target.href,{maxBytes,timeout,headers:nextHeaders,method:result.status===303?'GET':method,body:result.status===303?undefined:body,redirects:redirects-1,signal});
   }
   if(result.status<200||result.status>=300)throw new Error('公开资源请求失败（HTTP '+result.status+'）。');
+  if(String(result.headers['content-type']).includes('text/html')){
+    const target=staticSearchRedirect(result.bytes.toString('utf8'),url.href);
+    if(target){if(redirects<=0)throw new Error('网页重定向次数过多。');return publicFetch(target,{maxBytes,timeout,method:'GET',redirects:redirects-1,signal});}
+  }
   return {...result,type:String(result.headers['content-type']||'').split(';')[0].toLowerCase(),text:()=>result.bytes.toString('utf8'),json:()=>JSON.parse(result.bytes.toString('utf8'))};
 }

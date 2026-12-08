@@ -11,6 +11,12 @@ const MOODS = {
   晚安:{caption:'晚安，好梦',eyes:'flat',mouth:'smile',color:'#DFDBFF'},
   摸鱼:{caption:'先摸会儿鱼',eyes:'flat',mouth:'smile',color:'#CDEFE6'},
   加油:{caption:'冲呀！加油！',eyes:'happy',mouth:'open',color:'#FFE6C7'},
+  偷笑:{caption:'噗，没忍住',eyes:'happy',mouth:'smile',color:'#FFE5CB'},
+  得意:{caption:'这把稳了',eyes:'flat',mouth:'smile',color:'#FFEFC4'},
+  敷衍:{caption:'嗯嗯，听见啦',eyes:'flat',mouth:'flat',color:'#E9EBF5'},
+  安慰:{caption:'陪你待会儿',eyes:'sad',mouth:'smile',color:'#EBE4FA'},
+  震惊:{caption:'啊？还有这种事',eyes:'sad',mouth:'open',color:'#FFF0D2'},
+  害羞:{caption:'有点不好意思',eyes:'happy',mouth:'smile',color:'#FFE0E8'},
 };
 export const stickerMoods=Object.keys(MOODS);
 export async function makeSticker(root,mood='开心'){

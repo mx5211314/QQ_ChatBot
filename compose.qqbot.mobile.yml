@@ -1,0 +1,11 @@
+# 可选独立 HTTPS 入口，不占用现有网站的 80/443 和 Nginx。
+services:
+  qqbot:
+    environment:
+      MANAGEMENT_TLS_PORT: '8767'
+      MANAGEMENT_TLS_CERT: /run/qqbot-tls/fullchain.pem
+      MANAGEMENT_TLS_KEY: /run/qqbot-tls/privkey.pem
+    ports:
+      - '18767:8767'
+    volumes:
+      - './mobile-tls:/run/qqbot-tls:ro'

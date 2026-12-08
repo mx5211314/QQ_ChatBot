@@ -4,6 +4,7 @@ export class QqApi {
   constructor(config, fetchImpl = fetch, now = Date.now) {
     this.config = config; this.fetch = fetchImpl; this.now = now;
     this.token = null; this.tokenPromise = null;
+    this.streamRetryAt = 0;
   }
 
   async accessToken() {
@@ -27,19 +28,19 @@ export class QqApi {
     return this.token.value;
   }
 
-  async request(path, body, retry = true) {
+  async request(path, body, retry = true, timeout = 15000) {
     const token = await this.accessToken();
     try {
       return await requestJson(this.fetch, 'QQ API', this.config.qqBase + path, {
         method: body === undefined ? 'GET' : 'POST',
         headers: { Authorization: 'QQBot ' + token, 'Content-Type': 'application/json', 'X-Union-Appid': this.config.appId },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      }, timeout);
     } catch (error) {
       if (error.status === 401 && retry) {
         // 其他并发请求可能已经刷新了令牌，不覆盖它。
         if (this.token?.value === token) this.token = null;
-        return this.request(path, body, false);
+        return this.request(path, body, false, timeout);
       }
       throw error;
     }
@@ -53,10 +54,11 @@ export class QqApi {
     return data.url;
   }
 
-  sendText(userId, messageId, content, sequence = 1) {
-    return this.request('/v2/users/' + encodeURIComponent(userId) + '/messages', {
+  async sendText(userId, messageId, content, sequence = 1) {
+    const data=await this.request('/v2/users/' + encodeURIComponent(userId) + '/messages', {
       msg_type: 0, content, msg_id: messageId, msg_seq: sequence,
     });
+    if(typeof data?.id!=='string'||!data.id)throw new ApiError('QQ 普通消息',200,'missing_message_id');return data;
   }
 
   async sendProactiveText(userId,content,sequence,{wakeup=false}={}) {
@@ -79,15 +81,26 @@ export class QqApi {
       ...(bytes?{file_name:name,file_data:Buffer.from(bytes).toString('base64')}:{url}),
     });
     if(!uploaded.file_info)throw new Error('QQ 未返回媒体凭据，未发送该媒体。');
-    return this.request('/v2/users/'+encodeURIComponent(userId)+'/messages',{
+    const data=await this.request('/v2/users/'+encodeURIComponent(userId)+'/messages',{
       msg_type:7,media:{file_info:uploaded.file_info},msg_id:messageId,msg_seq:sequence,
     });
+    if(typeof data?.id!=='string'||!data.id)throw new ApiError('QQ 媒体消息',200,'missing_message_id');return data;
   }
 
-  sendStream(userId,messageId,content,{id,index=0,done=false,sequence=1}={}) {
-    return this.request('/v2/users/'+encodeURIComponent(userId)+'/stream_messages',{
+  canStream() { return this.now() >= this.streamRetryAt; }
+
+  async sendStream(userId,messageId,content,{id,index=0,done=false,sequence=1}={}) {
+    if(!this.canStream())throw new Error('QQ 流式接口暂不可用。');
+    try{const result=await this.request('/v2/users/'+encodeURIComponent(userId)+'/stream_messages',{
       input_mode:'replace',input_state:done?10:1,index,content_type:'text',content_raw:content,
       msg_id:messageId,msg_seq:sequence,...(id?{stream_msg_id:id}:{}),
-    });
+    },true,3000);
+      if(!id&&(typeof result?.id!=='string'||!result.id))throw new ApiError('QQ 流式消息',200,'missing_message_id');
+      return result;
+    }catch(error){
+      // 未开通权限时避免每条消息重复等待；临时网络故障稍后再尝试流式。
+      this.streamRetryAt=this.now()+([400,403,404,405].includes(error?.status)?10*60*1000:60*1000);
+      throw error;
+    }
   }
 }

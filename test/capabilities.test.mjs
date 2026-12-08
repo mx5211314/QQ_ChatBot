@@ -58,21 +58,21 @@ test('MCP 真实传输支持搜索与表情发送，按本轮绑定用户且过�
   session.close();assert.equal((await fetch(session.url,{method:'POST'})).status,404);
 });
 
-test('QQ 图片附件交给实际图像输入，临时文件在回答后清理',async t=>{
+test('QQ 图片附件交给实际图像输入，并保留受用户隔离的图片供追问',async t=>{
   const c=await config(t);const image=await sharp({create:{width:50,height:50,channels:3,background:'#00ff00'}}).png().toBuffer();
   const media=new MediaTools(c,{fetcher:async()=>({bytes:image,type:'image/png'})});let seen;
   const ai={reply:async(_messages,options)=>{seen=options.images[0];assert.ok((await readFile(seen)).length);return '绿色图片';}};
   const replies=[];const bot=new ChatBot({config:c,ai,qq:{sendText:async(...args)=>replies.push(args)},history:new History(c),media,log:()=>{}});
   await bot.handle({t:'C2C_MESSAGE_CREATE',d:{id:'img',author:{user_openid:'u'},attachments:[{url:'https://example.com/i.png',content_type:'image/png'}]}});
-  assert.equal(replies[0][2],'绿色图片');await assert.rejects(readFile(seen));
+  assert.equal(replies[0][2],'绿色图片');assert.ok((await readFile(seen)).length);assert.ok(seen.includes('personal'));
 });
 
 test('视频处理从实际文件抽样画面，不把网页标题当作完整观看',async t=>{
   const c=await config(t);const actualRoot=resolve(import.meta.dirname,'..');const executable=await ffmpegBinary({...c,root:actualRoot});
   const source=join(c.root,'sample.mp4');await executeBounded(executable,['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=red:s=320x240:d=1','-c:v','libx264','-pix_fmt','yuv420p','-threads','1',source]);
-  const media=new MediaTools({...c,ffmpegBin:executable},{fetcher:async url=>({bytes:await readFile(source),type:url.endsWith('/watch')?'text/html':'video/mp4'}),web:{read:async()=>({title:'只有标题',text:'简介',url:'https://example.com/watch'})}});
-  const result=await media.inspectVideo('https://example.com/video.mp4');assert.equal(result.frames.length,1);assert.match(result.notice,/尚未识别音轨/);assert.ok((await sharp(result.frames[0]).metadata()).width===960);
-  const limited=await media.inspectVideo('https://example.com/watch');assert.equal(limited.frames.length,0);assert.match(limited.notice,/没有取得视频画面/);
+  const media=new MediaTools({...c,ffmpegBin:executable},{fetcher:async url=>({bytes:await readFile(source),type:url.endsWith('/watch')?'text/html':'video/mp4'}),web:{read:async()=>({title:'只有标题',text:'简介',url:'https://93.184.216.34/watch'})}});
+  const result=await media.inspectVideo('https://93.184.216.34/video.mp4');assert.equal(result.frames.length,1);assert.match(result.notice,/尚未识别音轨/);assert.ok((await sharp(result.frames[0]).metadata()).width===960);
+  const limited=await media.inspectVideo('https://93.184.216.34/watch');assert.equal(limited.frames.length,0);assert.match(limited.notice,/没有取得视频画面/);
 });
 
 test('QQ 流式消息串行更新相同消息，结束失败时回退普通回复',async t=>{
@@ -102,6 +102,33 @@ test('模型流式转发仅发布 final_answer，推理和中间消息不外发'
   const response=await fetch(proxy.base+'/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await response.text();
   assert.deepEqual(deltas,['中文','中文回答']);
   assert.equal((await fetch(proxy.base+'/responses',{method:'POST',headers:{Origin:'https://example.com'},body:'{}'})).status,404);
+});
+
+test('流式权限失败后冷却期间直接发送普通消息，期满再尝试且保留首发耗时',async t=>{
+  const c=await config(t);let now=1000,attempts=0;const sent=[];
+  const qq=new QqApi(c,async(url,options)=>{
+    if(url.endsWith('getAppAccessToken'))return Response.json({access_token:'token',expires_in:7200});
+    if(url.endsWith('/stream_messages')){attempts++;return Response.json({code:11253},{status:403});}
+    const body=JSON.parse(options.body);sent.push(body);return Response.json({id:'ordinary-message'});
+  },()=>now);
+  const bot=new ChatBot({config:c,qq,history:new History(c),log:()=>{},ai:{reply:async(_messages,options)=>{options.onText?.('回答');return '完整回答';}}});
+  for(const id of ['first','second'])await bot.handle({t:'C2C_MESSAGE_CREATE',d:{id,author:{user_openid:'u'},content:'你好'}});
+  assert.equal(attempts,1);assert.equal(qq.canStream(),false);
+  assert.deepEqual(sent.map(x=>x.content),['完整回答','完整回答']);
+  assert.deepEqual(sent.map(x=>x.msg_seq),[2,1]);
+  assert.ok(bot.stats.lastReply.firstReplyMs>=0);assert.ok(bot.stats.lastReply.firstReplyMs<=bot.stats.lastReply.totalMs+1);
+  now+=10*60*1000;assert.equal(qq.canStream(),true);
+  await bot.handle({t:'C2C_MESSAGE_CREATE',d:{id:'third',author:{user_openid:'u'},content:'你好'}});
+  assert.equal(attempts,2);assert.equal(sent.length,3);
+});
+
+test('流式 HTTP 成功但缺少消息 ID 时同样冷却，已有流的更新可沿用 ID',async t=>{
+  const c=await config(t);let now=0;
+  const qq=new QqApi(c,async url=>Response.json(url.endsWith('getAppAccessToken')?{access_token:'token',expires_in:7200}:{}),()=>now);
+  await assert.rejects(qq.sendStream('u','m','回答'),/missing_message_id/);
+  assert.equal(qq.canStream(),false);now+=60000;
+  assert.equal(qq.canStream(),true);
+  assert.deepEqual(await qq.sendStream('u','m','更新',{id:'existing-stream'}),{});
 });
 
 test('两种直接 API 模式实际完成工具回传和图片输入，工具按本轮关闭',async t=>{

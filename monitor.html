@@ -9,7 +9,7 @@ body{font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;background:#f4f7fb;col
 <h2>当前资源</h2><table><tbody id="resources"></tbody></table>
 <p class="muted">内存是当前采样值，Codex 内存约每 5 秒采样；本页的 CPU 只统计 QQ 主服务，Codex 和整机以任务管理器或 docker stats 为准。模型由远程服务商运行。</p>
 <h2>回复与模型耗时</h2><table><tbody id="timing"></tbody></table>
-<p class="muted">耗时从本服务收到 QQ 推送开始，至 QQ 发送接口返回成功；不含用户网络和手机展示耗时。“模型调用”包含客户端启动、联网媒体工具及服务商处理。QQ 支持时流式显示最终答案，失败则退回普通回复；本页显示完成后的统计。</p>
+<p class="muted">耗时从本服务收到 QQ 推送开始，至 QQ 发送接口返回成功；不含用户网络和手机展示耗时。首次发送确认表示 QQ 已接受首条正文或首段流式内容。“模型调用”包含客户端启动、联网媒体工具及服务商处理。客户端退出清理单独计时；本条回复在模型报告成功后即可发送。QQ 支持时流式显示最终答案，失败则退回普通回复。</p>
 <p id="updated" class="muted"></p><p class="muted">本页仅监听本机，显示资源与耗时，不展示密钥或聊天正文。QQ 中发送“状态”也可查询。</p></main>
 <script>
 const proactiveSection=document.createElement('section');
@@ -28,8 +28,32 @@ async function proactiveTick(){
 proactiveTick();setInterval(proactiveTick,5000);
 </script>
 <script>
+const conversationSection=document.createElement('section');
+conversationSection.innerHTML='<h2>聊天改进</h2><p id="conversation-state">等待状态……</p>';
+document.querySelector('main').insertBefore(conversationSection,document.getElementById('updated'));
+async function conversationTick(){try{
+  const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)return;
+  const c=(await response.json()).conversation;if(!c)return;
+  document.getElementById('conversation-state').textContent='长期记忆默认'+(c.longMemory?'开启':'关闭')+'；自动表情默认'+(c.autoStickers?'开启':'关闭')+'。'+(c.mergeMs?'连发合并窗口 '+c.mergeMs+' 毫秒':'连发合并已关闭')+'；本次启动已合并 '+c.mergedMessages+' 条消息，直接续发 '+c.continuations+' 次。每个用户可在 QQ 单独暂停；本页不展示个人记忆内容。';
+}catch{}}
+conversationTick();setInterval(conversationTick,5000);
+</script>
+<script>
+const surfSection=document.createElement('section');
+surfSection.innerHTML='<h2>自主冲浪与收藏</h2><p id="surf-state">等待状态……</p><p id="surf-usage" class="muted"></p>';
+document.querySelector('main').insertBefore(surfSection,document.getElementById('updated'));
+async function surfTick(){try{
+  const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)return;
+  const s=(await response.json()).surf;if(!s){document.getElementById('surf-state').textContent='未启用联网工具';return;}
+  document.getElementById('surf-state').textContent=!s.enabled?'已暂停':!s.bound?'待绑定 · 在 QQ 发送 /冲浪 开启':s.running?'正在上网逛 · 用户消息会优先处理':'已开启 · 空闲 '+s.idleMinutes+' 分钟后开始';
+  const outcomes={interrupted:'用户发消息，已中断',timeout:'本段超时，稍后继续',failed:'本段未完成，稍后再逛',saved_sticker:'收藏了新表情',saved_reading:'保存了网页摘录',browsed:'已浏览'};
+  document.getElementById('surf-usage').textContent='已收藏 '+s.stickers+' 张表情，占用 '+(s.bytes/1048576).toFixed(1)+' MB；网页摘录 '+s.notes+' 条；今日浏览 '+s.dailyCount+' 段'+(s.dailyLimit>0?'，配额 '+s.dailyLimit+' 段':'，不设每日配额')+'。'+(s.lastOutcome?'上次结果：'+(outcomes[s.lastOutcome]||s.lastOutcome)+'。':'')+'浏览和收藏保存在数据卷中。';
+}catch{}}
+surfTick();setInterval(surfTick,5000);
+</script>
+<script>
 const units = value => value == null ? '采样中' : value.toFixed(1) + ' MB';
 const seconds = value => value == null ? '—' : (value / 1000).toFixed(2) + ' 秒';
 function rows(target, values){const parent=document.getElementById(target);parent.replaceChildren();for(const [label,value] of values){const row=document.createElement('tr');for(const text of [label,value]){const cell=document.createElement('td');cell.textContent=String(text);row.appendChild(cell)}parent.appendChild(row)}}
-async function tick(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw Error();const s=await response.json();document.getElementById('state').textContent=(s.connected?'QQ 已连接':'QQ 尚未连接')+' · '+(s.activity.replying?'正在生成回答':'当前空闲');document.getElementById('model').textContent='模型：'+s.model+' · 已运行 '+Math.round(s.uptimeSeconds/60)+' 分钟 · 本次启动成功回复 '+s.replies+' 条，模型失败 '+s.failures+' 次';rows('resources',[['QQ 服务内存',units(s.memory.serviceMiB)],['Codex 进程内存',units(s.memory.codexMiB)],['QQ 服务 CPU（单核口径）',s.serviceCpuPercent.toFixed(1)+'%'],['主机可用 / 总内存',units(s.memory.hostFreeMiB)+' / '+units(s.memory.hostTotalMiB)],['等待模型 / 待处理消息',s.activity.modelQueued+' / '+s.activity.pendingMessages]]);const r=s.lastReply,m=s.lastModel;rows('timing',[['最近模型调用',m?(m.status==='success'?'成功':'失败')+' · '+seconds(m.totalMs):'尚未调用'],['最近成功回复的时间',r?new Date(r.finishedAt).toLocaleTimeString('zh-CN'):'—'],['最近成功回复：总耗时',seconds(r?.totalMs)],['同一用户排队',seconds(r?.queueMs)],['模型调用（含模型队列）',seconds(r?.modelMs)],['其中：模型队列',seconds(m?.queuedMs)],['其中：客户端启动',seconds(m?.startupMs)],['其中：等待模型 / 网络',m?seconds(Math.max(0,m.runMs-(m.startupMs||0))):'—'],['QQ 发送',seconds(r?.sendMs)],['输入 / 缓存 / 输出 tokens',m?[m.inputTokens??'—',m.cachedInputTokens??'—',m.outputTokens??'—'].join(' / '):'—']]);document.getElementById('updated').textContent='更新时间：'+new Date(s.sampledAt).toLocaleTimeString('zh-CN')+' · 每 3 秒更新'}catch{document.getElementById('state').textContent='监控连接中断，请检查机器人是否运行'}}tick();setInterval(tick,3000);
+async function tick(){try{const response=await fetch('/api/status',{cache:'no-store'});if(!response.ok)throw Error();const s=await response.json();document.getElementById('state').textContent=(s.connected?'QQ 已连接':'QQ 尚未连接')+' · '+(s.activity.replying?'正在生成回答':'当前空闲');document.getElementById('model').textContent='模型：'+s.model+' · 已运行 '+Math.round(s.uptimeSeconds/60)+' 分钟 · 本次启动成功回复 '+s.replies+' 条，模型失败 '+s.failures+' 次';rows('resources',[['QQ 服务内存',units(s.memory.serviceMiB)],['Codex 进程内存',units(s.memory.codexMiB)],['QQ 服务 CPU（单核口径）',s.serviceCpuPercent.toFixed(1)+'%'],['主机可用 / 总内存',units(s.memory.hostFreeMiB)+' / '+units(s.memory.hostTotalMiB)],['等待模型 / 待处理消息',s.activity.modelQueued+' / '+s.activity.pendingMessages]]);const r=s.lastReply,m=s.lastModel;rows('timing',[['最近模型调用',m?(m.status==='success'?'成功':'失败')+' · '+seconds(m.totalMs):'尚未调用'],['最近成功回复的时间',r?new Date(r.finishedAt).toLocaleTimeString('zh-CN'):'—'],['最近成功回复：总耗时',seconds(r?.totalMs)],['QQ 首次发送确认',seconds(r?.firstReplyMs)],['同一用户排队',seconds(r?.queueMs)],['模型调用（含模型队列）',seconds(r?.modelMs)],['其中：模型队列',seconds(m?.queuedMs)],['其中：客户端启动',seconds(m?.startupMs)],['其中：模型首字',seconds(m?.firstTextMs)],['其中：等待模型 / 网络',m?seconds(Math.max(0,m.runMs-(m.startupMs||0))):'—'],['客户端退出清理',seconds(m?.cleanupMs)],['QQ 发送',seconds(r?.sendMs)],['输入 / 缓存 / 输出 tokens',m?[m.inputTokens??'—',m.cachedInputTokens??'—',m.outputTokens??'—'].join(' / '):'—']]);document.getElementById('updated').textContent='更新时间：'+new Date(s.sampledAt).toLocaleTimeString('zh-CN')+' · 每 3 秒更新'}catch{document.getElementById('state').textContent='监控连接中断，请检查机器人是否运行'}}tick();setInterval(tick,3000);
 </script></html>

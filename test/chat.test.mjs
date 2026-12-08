@@ -101,15 +101,15 @@ test('多轮对话按用户隔离，重建实例后恢复记忆', async t => {
   assert.equal(stored.at(-1).content, '收到：我叫什么');
 });
 
-test('重复事件只调用一次模型，同一用户的快速消息按顺序处理', async t => {
+test('重复事件只调用一次模型，同一用户的连发消息按顺序合并', async t => {
   const { bot, inputs, sent } = await fixture(t);
   const first = event('a1', 'alice', '第一条');
   await Promise.all([bot.handle(first), bot.handle(first), bot.handle(event('a2', 'alice', '第二条'))]);
   await bot.handle(first);
-  assert.equal(inputs.length, 2);
-  assert.equal(sent.length, 2);
-  assert.equal(inputs[1][0].content, '第一条');
-  assert.equal(inputs[1].at(-1).content, '第二条');
+  assert.equal(inputs.length, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(inputs[0].at(-1).content, '第一条\n第二条');
+  assert.equal(sent[0][1], 'a2');
 });
 
 test('QQ 同一消息 ID 的不同 msg_idx 不会被误去重', async t => {
@@ -132,6 +132,21 @@ test('清空记忆删除本地记录，帮助与状态不调用模型', async t 
   await bot.handle(event('a4', 'alice', '/status'));
   assert.equal(inputs.length, 1);
   assert.ok(sent.at(-1)[2].includes('test-model'));
+});
+
+test('帮助分类即时回复，纯数字仍作为游戏回答', async t => {
+  const { bot, inputs, sent } = await fixture(t);
+  await bot.handle(event('help-home', 'alice', '帮助'));
+  assert.match(sent.at(-1)[2], /帮助1.*聊天/s);
+  await bot.handle(event('help-life', 'alice', '帮助2'));
+  assert.match(sent.at(-1)[2], /待办：待办：/);
+  await bot.handle(event('help-named', 'alice', '菜单：备份'));
+  assert.match(sent.at(-1)[2], /加密备份/);
+  await bot.handle(event('game', 'alice', '猜谜'));
+  await bot.handle(event('numeric', 'alice', '1'));
+  assert.equal(inputs.length, 0);
+  assert.equal((await bot.hub.get('alice')).game.guesses.at(-1), '1');
+  assert.match(sent.at(-1)[2], /还没猜中/);
 });
 
 test('用户白名单生效，群消息和机器人消息被忽略', async t => {
@@ -175,7 +190,7 @@ test('可关闭记录落盘，历史按完整轮次控制长度', async t => {
 });
 
 test('模拟 HTTP：QQ 取凭证 → 模型多轮请求 → QQ 被动回复', async t => {
-  const settings = await config(t);
+  const settings = await config(t, { STREAM_REPLIES: '0' });
   const requests = [];
   const server = createServer(async (req, res) => {
     const buffers = []; for await (const chunk of req) buffers.push(chunk);

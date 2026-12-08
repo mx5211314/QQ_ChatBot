@@ -22,10 +22,13 @@ services:
       BROWSER_BIN: /usr/bin/chromium
       FFMPEG_BIN: /usr/bin/ffmpeg
       PYTHON_BIN: /opt/video-python/bin/python
-      MONITOR_PORT: '0'
-    # 独立数据卷和默认网络，不发布主机端口，也不连接网站网络。
+      MONITOR_PORT: '8766'
+      MONITOR_HOST: '0.0.0.0'
+    # 独立数据卷和默认网络；管理端口仅映射主机回环地址。
     volumes:
       - qqbot-data:/app/data
+    ports:
+      - '127.0.0.1:8766:8766'
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=96m

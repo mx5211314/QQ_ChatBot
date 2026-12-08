@@ -4,20 +4,23 @@ import { join } from 'node:path';
 
 export class History {
   constructor(config) {
-    this.config = config; this.memory = new Map();
+    this.config = config; this.memory = new Map(); this.topics = new Map();
     this.directory = join(config.root, 'data', 'history');
   }
 
-  filename(userId) {
-    return join(this.directory, createHash('sha256').update(userId).digest('hex') + '.json');
+  setTopic(userId, topic) { this.topics.set(userId, topic || '日常'); }
+  key(userId, topic = this.topics.get(userId) || '日常') { return topic === '日常' ? userId : userId + '\0topic:' + topic; }
+  filename(userId, topic) {
+    return join(this.directory, createHash('sha256').update(this.key(userId, topic)).digest('hex') + '.json');
   }
 
-  async get(userId) {
-    if (this.memory.has(userId)) return [...this.memory.get(userId)];
+  async get(userId, topic) {
+    const key = this.key(userId, topic);
+    if (this.memory.has(key)) return [...this.memory.get(key)];
     let messages = [];
     if (this.config.saveHistory) {
       try {
-        messages = JSON.parse(await readFile(this.filename(userId), 'utf8'));
+        messages = JSON.parse(await readFile(this.filename(userId, topic), 'utf8'));
         if (!Array.isArray(messages) || messages.some(item =>
           !['user', 'assistant'].includes(item?.role) || typeof item.content !== 'string')) {
           throw new Error('聊天记录格式无效。');
@@ -27,7 +30,7 @@ export class History {
       }
     }
     messages = this.trim(messages);
-    this.memory.set(userId, messages);
+    this.memory.set(key, messages);
     return [...messages];
   }
 
@@ -48,22 +51,22 @@ export class History {
     return result;
   }
 
-  async save(userId, messages) {
+  async save(userId, messages, topic) {
     const result = this.trim(messages);
     if (this.config.saveHistory) {
       await mkdir(this.directory, { recursive: true });
-      const destination = this.filename(userId);
+      const destination = this.filename(userId, topic);
       const temporary = destination + '.' + randomUUID() + '.tmp';
       try {
         await writeFile(temporary, JSON.stringify(result), { encoding: 'utf8', mode: 0o600 });
         await rename(temporary, destination);
       } finally { await rm(temporary, { force: true }); }
     }
-    this.memory.set(userId, result);
+    this.memory.set(this.key(userId, topic), result);
   }
 
-  async clear(userId) {
-    if (this.config.saveHistory) await rm(this.filename(userId), { force: true });
-    this.memory.delete(userId);
+  async clear(userId, topic) {
+    if (this.config.saveHistory) await rm(this.filename(userId, topic), { force: true });
+    this.memory.delete(this.key(userId, topic));
   }
 }

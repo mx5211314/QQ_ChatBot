@@ -6,7 +6,7 @@ export class ApiError extends Error {
 }
 
 export async function requestJson(fetchImpl, service, url, options = {}, timeout = 15000) {
-  const response = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(timeout) });
+  const response = await fetchImpl(url, { ...options, signal: options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout) });
   let data;
   try { data = await response.json(); }
   catch { throw new ApiError(service, response.status, 'invalid_json'); }

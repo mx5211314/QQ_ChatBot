@@ -2,5 +2,12 @@
 !Dockerfile
 !*.mjs
 !monitor.html
+!manage.html
+!chat.html
+!desk.html
+!chat.webmanifest
+!chat-icon.svg
+!chat-sw.js
+!.env.example
 !package.json
 !package-lock.json

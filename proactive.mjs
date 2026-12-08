@@ -7,7 +7,8 @@ const MINUTE=60000, HOUR=60*MINUTE, DAY=24*HOUR;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 export function proactiveCommand(text){
   const value=String(text||'').trim();
-  if(['别主动找我了','不要主动发消息','先别打扰我'].includes(value))return '暂停';
+  if(['别主动找我了','先别主动找我了','不要主动发消息','先别打扰我','别主动找我','先别主动找我'].includes(value))return '暂停';
+  if(['可以主动找我了','你可以主动找我了','以后可以主动找我','继续主动找我','恢复主动聊天'].includes(value))return '继续';
   const match=value.match(/^\/?主动聊天(?:\s+(开启|继续|暂停|关闭|状态))?$/);
   return match?(match[1]||'状态'):null;
 }
@@ -34,6 +35,8 @@ export class ProactiveChat {
       if(data.ownerId&&this.config.proactiveOwnerHash&&hash(data.ownerId)!==this.config.proactiveOwnerHash)throw new Error('owner_mismatch');
       this.state={...this.state,...data};
       let changed=false;
+      // 旧版尚未绑定的默认关闭不是用户暂停；有归属的暂停继续保留。
+      if(!data.ownerId&&!data.enabled&&this.config.proactiveEnabled){this.state.enabled=true;changed=true;}
       // 发送前先占用额度；意外退出后的未确认发送不重放，避免收到重复消息。
       if(this.state.pendingDelivery){
         this.state.pendingDelivery=null;changed=true;
@@ -48,6 +51,7 @@ export class ProactiveChat {
       }
       if(changed)await this.persist();
     }catch(error){if(error.code!=='ENOENT')throw new Error('主动聊天状态文件无效，请检查 data/proactive.json。');}
+    if(!this.state.ownerId&&this.config.allowedUsers?.size===1)await this.adoptOwner([...this.config.allowedUsers][0]);
     return this;
   }
   persist(){
@@ -106,11 +110,18 @@ export class ProactiveChat {
     const cycle=boundaries.findIndex((offset,index)=>s.lastUserAt+offset>now&&!s.wakeupCycles.includes(index));
     return cycle<0?null:this.available(s.lastUserAt+boundaries[cycle]+(15+45*this.sample())*MINUTE);
   }
+  async adoptOwner(userId){
+    if(this.state.ownerId||!this.state.enabled||!this.config.proactiveEnabled||!this.permitted(userId))return false;
+    this.state.ownerId=userId;const now=this.now();
+    this.state.lastUserAt=now;this.state.lastActivityAt=now;
+    this.state.nextDueAt=this.state.blocked?null:this.schedule(now);this.revision++;
+    await this.persist();return true;
+  }
   noteIncoming(userId,text=''){
     if(!this.permitted(userId))return false;
     const s=this.state;
-    // 仅预先指定的历史会话可自动绑定；其他账号必须显式发开启指令。
-    if(!s.ownerId){if(!this.config.proactiveEnabled||!this.config.proactiveOwnerHash)return false;s.ownerId=userId;}
+    // 个人机器人默认沿用首个获准的正常会话，不需要开启口令。
+    if(!s.ownerId){if(!this.config.proactiveEnabled)return false;s.ownerId=userId;}
     this.revision++;const now=this.now();
     s.lastUserAt=now;s.lastActivityAt=now;s.unanswered=0;s.wakeupCycles=[];
     if(['暂停','关闭'].includes(proactiveCommand(text)))s.enabled=false;
@@ -131,21 +142,21 @@ export class ProactiveChat {
       s.ownerId=userId;s.enabled=true;s.blocked=false;s.lastError=null;this.revision++;
       const now=this.now();s.lastUserAt=now;s.lastActivityAt=now;s.unanswered=0;s.wakeupCycles=[];s.nextDueAt=this.schedule(now);
       await this.persist();
-      return '好，白天我会偶尔找你聊两句，有时隔一会儿，有时隔久些；你没回时我就放慢，不催你。19:00 到次日 09:00 不主动打扰。想暂停时发“/主动聊天 暂停”，查看安排发“/主动聊天 状态”。'+((this.config.proactiveDailyLimit??0)>0?'当前另外设置了每天最多 '+this.config.proactiveDailyLimit+' 次尝试。':'不再固定每天三次。')+'实际发送仍受 QQ 权限和额度影响。';
+      return '好，白天我会偶尔找你聊两句，有时隔一会儿，有时隔久些；你没回时我就放慢，不催你。19:00 到次日 09:00 不主动打扰。想暂停时直接说“先别主动找我了”就好。'+((this.config.proactiveDailyLimit??0)>0?'当前另外设置了每天最多 '+this.config.proactiveDailyLimit+' 次尝试。':'')+'实际发送仍受 QQ 权限和额度影响。';
     }
     if(['暂停','关闭'].includes(action)){
       s.ownerId||=userId;s.enabled=false;s.nextDueAt=null;this.revision++;await this.persist();
-      return '好，我先安静待着，你想聊时直接找我。发“/主动聊天 继续”可以恢复主动联系。';
+      return '好，我先安静待着，你想聊时直接找我。说“可以主动找我了”就恢复。';
     }
-    if(!s.ownerId)return '主动联系还没绑定。发“/主动聊天 开启”可以绑定当前账号。';
+    if(!s.ownerId)return this.config.proactiveEnabled?'主动联系默认开启，正常聊一句就会自动绑定当前会话。':'主动联系的自动开启已在配置中关闭，可说“可以主动找我了”开启当前会话。';
     if(s.blocked)return '主动联系暂时受 QQ 权限或额度限制，已停止尝试；处理后可发“/主动聊天 继续”再试。';
-    if(!s.enabled)return '主动联系已暂停。发“/主动聊天 继续”可以恢复。';
+    if(!s.enabled)return '主动联系已暂停。说“可以主动找我了”就恢复。';
     const planned=s.nextDueAt?new Intl.DateTimeFormat('zh-CN',{timeZone:this.timezone(),month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(s.nextDueAt)):null;
     return '主动联系已开启；'+(planned?'下一次最早在 '+planned+' 左右，内容不合适会跳过。':'等待下一次合适的联系时机。')+'当前模式：'+(s.mode==='wakeup'?'QQ 互动召回（受平台周期额度限制）':s.mode==='active'?'QQ 主动消息':'等待实际验证 QQ 权限')+'。19:00 到次日 09:00 不主动联系；'+((this.config.proactiveDailyLimit??0)>0?'每天最多 '+this.config.proactiveDailyLimit+' 次尝试。':'不固定每日次数。')+(s.unanswered?'最近未收到回复，联系间隔会逐渐拉长。':'你发消息后会重新安排。');
   }
   status(){
     const s=this.state;
-    return {enabled:s.enabled,bound:Boolean(s.ownerId),autoBind:Boolean(this.config.proactiveEnabled&&this.config.proactiveOwnerHash),mode:s.mode,blocked:s.blocked,quietHours:'19:00-09:00',timeZone:this.timezone(),
+    return {enabled:s.enabled,bound:Boolean(s.ownerId),autoBind:Boolean(this.config.proactiveEnabled),mode:s.mode,blocked:s.blocked,quietHours:'19:00-09:00',timeZone:this.timezone(),
       cadence:'natural',minMinutes:this.config.proactiveMinMinutes??30,maxMinutes:this.config.proactiveMaxMinutes??120,dailyLimit:this.config.proactiveDailyLimit??0,
       unanswered:s.unanswered,dailyCount:s.day===this.day(this.now())?s.dailyCount:0,nextDueAt:s.nextDueAt,lastSentAt:s.lastSentAt,sent:s.sent,lastError:s.lastError};
   }
@@ -165,6 +176,8 @@ export class ProactiveChat {
   async dispatch(){
     const s=this.state,owner=s.ownerId,revision=this.revision;
     const now=this.now();
+    if(this.companionHub&&(await this.companionHub.get(owner)).busyUntil>now)return false;
+    if(this.desk&&!await this.desk.backgroundAllowed(owner))return false;
     if(!this.permitted(owner)||this.stopped||!s.enabled||s.blocked||!s.nextDueAt||now<s.nextDueAt||this.quiet(now)||!this.canRun()||this.dailyLimited(now))return false;
     const cycle=this.wakeupCycle(this.now());
     if(s.mode==='wakeup'&&(cycle===null||s.wakeupCycles.includes(cycle))){s.nextDueAt=this.nextWakeup(this.now());await this.persist();return false;}
@@ -174,10 +187,15 @@ export class ProactiveChat {
       if(!conversation.some(m=>m.role==='user')){s.nextDueAt=this.schedule(this.now());await this.persist();return false;}
       const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:this.timezone(),dateStyle:'medium',timeStyle:'short'}).format(new Date(this.now()));
       const elapsed=Math.max(0,Math.round((this.now()-s.lastUserAt)/MINUTE));
+      const surfContext=this.life?await this.life.readingContext(owner,{proactive:true}):await this.surf?.context(owner);
+      const memoryContext=await this.companion?.context(owner);
+      const extraContext=(this.companionHub&&(await this.companion?.status(owner))?.enabled?await this.companionHub.context(owner):'')+(this.life?await this.life.context(owner):'');
       answer=(await this.ai.reply([...conversation,{role:'user',content:'[定时触发，并非用户新发消息] 请按本轮说明决定是否主动接话，只输出待发正文或 [SKIP]。'}],{
-        systemContext:PROACTIVE_INSTRUCTIONS+' 当前时间：'+clock+'；距用户上次发消息约 '+elapsed+' 分钟；连续主动联系未回复 '+s.unanswered+' 次，未回复时不要追问近况或重复问候。',allowTools:false,timeoutMs:45000,
+        systemContext:PROACTIVE_INSTRUCTIONS+' 当前时间：'+clock+'；距用户上次发消息约 '+elapsed+' 分钟；连续主动联系未回复 '+s.unanswered+' 次，未回复时不要追问近况或重复问候。'+(memoryContext?'\n'+memoryContext:'')+(extraContext?'\n'+extraContext:'')+(surfContext?'\n确有新鲜见闻时可以自然分享下面已读的内容，引用时保留来源；没有合适内容仍然跳过。\n'+surfContext:''),allowTools:false,timeoutMs:45000,
       })).trim();
+      try{await this.companionHub?.measure(owner,'proactive',this.ai.lastMetrics);}catch{this.log('主动聊天统计保存失败。');}
     }catch(error){
+      try{await this.companionHub?.measure(owner,'proactive',{});await this.desk?.diagnose(owner,'proactive',error);}catch{}
       if(this.stopped||revision!==this.revision||!s.enabled)return false;
       s.nextDueAt=this.available(this.now()+HOUR);s.lastError={kind:'model',status:null,code:cleanCode(error?.code)};await this.persist();this.log('主动聊天生成失败，稍后再检查。');return false;
     }
@@ -222,6 +240,7 @@ export class ProactiveChat {
     try{await this.persist();}catch{this.log('主动消息已发送，但发送记录保存失败，请检查 data 目录。');}
     try{await this.history.save(owner,[...conversation,{role:'assistant',content:answer}]);}
     catch{this.log('主动消息已发送，但聊天记忆保存失败，请检查 data 目录。');}
+    try{await this.life?.recordShared(owner,answer);}catch{this.log('分享出处保存失败。');}
     this.log('已发送一条经授权的 QQ 主动聊天消息。');return true;
   }
 }

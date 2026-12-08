@@ -42,11 +42,43 @@ test('主动聊天只自动绑定预定会话，支持开启/暂停/继续/状�
   const reloaded=await new ProactiveChat({...p}).initialize();assert.equal(reloaded.state.ownerId,'alice');
 });
 
-test('默认不自动绑定陌生账号，显式开启仍服从 QQ 用户白名单',async t=>{
+test('显式关闭自动开启后不自动绑定，手动恢复仍服从 QQ 用户白名单',async t=>{
   const f=await fixture(t,{PROACTIVE_ENABLED:'0',PROACTIVE_OWNER_HASH:'',QQ_ALLOWED_OPENIDS:'alice'}),p=f.proactive;
   assert.equal(p.noteIncoming('alice'),false);assert.equal(p.state.ownerId,null);
   assert.match(await p.command('bob','主动聊天 开启'),/已授权/);
   await p.command('alice','主动聊天 开启');assert.equal(p.state.enabled,true);
+});
+
+test('默认主动聊天在普通消息上自动绑定一次，其他会话不能接管',async t=>{
+  const f=await fixture(t,{PROACTIVE_ENABLED:'',PROACTIVE_OWNER_HASH:''}),p=f.proactive;
+  assert.equal(f.config.proactiveEnabled,true);assert.equal(p.status().autoBind,true);
+  assert.equal(p.noteIncoming('alice','你好呀'),true);assert.equal(p.state.ownerId,'alice');
+  assert.equal(p.noteIncoming('bob','你好'),false);assert.equal(p.state.ownerId,'alice');
+  assert.ok(p.state.nextDueAt>f.getTime());await p.writes;
+  const reloaded=await new ProactiveChat({...p}).initialize();
+  assert.equal(reloaded.state.enabled,true);assert.equal(reloaded.state.ownerId,'alice');await reloaded.stop();
+});
+
+test('已有冲浪绑定和唯一白名单可在启动时沿用，用户暂停后不会被恢复',async t=>{
+  const f=await fixture(t,{PROACTIVE_OWNER_HASH:''}),p=f.proactive;
+  assert.equal(await p.adoptOwner('alice'),true);assert.equal(p.state.ownerId,'alice');
+  assert.equal(await p.adoptOwner('bob'),false);
+  await p.command('alice','先别主动找我了');assert.equal(p.state.enabled,false);
+  const reloaded=await new ProactiveChat({...p}).initialize();
+  assert.equal(await reloaded.adoptOwner('alice'),false);assert.equal(reloaded.state.enabled,false);
+  assert.match(await reloaded.command('alice','可以主动找我了'),/白天/);assert.equal(reloaded.state.enabled,true);await reloaded.stop();
+  const g=await fixture(t,{PROACTIVE_OWNER_HASH:'',QQ_ALLOWED_OPENIDS:'alice'});
+  assert.equal(g.proactive.state.ownerId,'alice');assert.ok(g.proactive.state.nextDueAt);
+});
+
+test('旧版未绑定的默认关闭迁移为开启，已绑定的暂停在重启后保留',async t=>{
+  const f=await fixture(t,{PROACTIVE_OWNER_HASH:''}),p=f.proactive;
+  const legacy={...p.state,ownerId:null,enabled:false};await writeFile(p.file,JSON.stringify(legacy));
+  const migrated=await new ProactiveChat({...p}).initialize();assert.equal(migrated.state.enabled,true);
+  assert.equal(migrated.noteIncoming('alice','普通聊天'),true);await migrated.writes;
+  await migrated.command('alice','先别主动找我了');
+  const paused=await new ProactiveChat({...p}).initialize();assert.equal(paused.state.enabled,false);assert.equal(paused.state.ownerId,'alice');
+  await migrated.stop();await paused.stop();
 });
 
 test('定时消息使用真实对话、不启用工具，未回复会逐步放慢并在用户回复后恢复',async t=>{

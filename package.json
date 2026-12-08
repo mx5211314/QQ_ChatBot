@@ -20,7 +20,11 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "cheerio": "1.1.2",
+    "exceljs": "4.4.0",
+    "mammoth": "1.13.1",
+    "pdfjs-dist": "6.5.438",
     "playwright-core": "1.58.2",
-    "sharp": "0.35.6"
+    "sharp": "0.35.6",
+    "silk-wasm": "3.7.1"
   }
 }
